@@ -1,0 +1,121 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Annual Report Knowledge Engine</title>
+  <style>
+    :root { font-family: Inter, Segoe UI, Arial, sans-serif; color: #182230; background: #f4f6f9; }
+    body { margin: 0; }
+    main { max-width: 980px; margin: 36px auto; padding: 0 18px 48px; }
+    h1 { margin-bottom: 8px; font-size: 30px; }
+    .muted { color: #667085; }
+    .panel { background: #fff; border: 1px solid #e4e7ec; border-radius: 14px; padding: 22px; margin-top: 18px; box-shadow: 0 4px 16px rgba(16,24,40,.04); }
+    label { display: block; font-weight: 600; margin-bottom: 9px; }
+    input[type=file], input[type=text] { width: 100%; box-sizing: border-box; padding: 12px; border: 1px solid #d0d5dd; border-radius: 9px; background: #fff; }
+    button { margin-top: 12px; border: 0; border-radius: 9px; padding: 11px 17px; background: #175cd3; color: white; font-weight: 600; cursor: pointer; }
+    button:disabled { opacity: .55; cursor: wait; }
+    #status, #result { margin-top: 13px; white-space: pre-wrap; line-height: 1.55; }
+    .citation { border-left: 3px solid #98a2b3; padding: 9px 12px; margin: 12px 0; background: #f9fafb; border-radius: 0 8px 8px 0; }
+    .citation small { display: block; color: #667085; margin-bottom: 5px; }
+    .answer { font-size: 16px; line-height: 1.65; }
+    .metadata { font-size: 13px; color: #475467; margin-top: 8px; }
+    .warning { color: #9a3412; }
+    footer { color: #667085; font-size: 12px; margin-top: 20px; }
+  </style>
+</head>
+<body>
+<main>
+  <h1>Annual Report Knowledge Engine</h1>
+  <p class="muted">Ask questions about a corporate annual report. The PDF is extracted locally with PyMuPDF; only retrieved text excerpts are sent to the selected LLM provider.</p>
+
+  <section class="panel">
+    <h2>1. Upload annual report</h2>
+    <form id="uploadForm">
+      <label for="pdf">Annual Report PDF</label>
+      <input id="pdf" name="pdf" type="file" accept="application/pdf,.pdf" required />
+      <button id="uploadButton" type="submit">Extract and index PDF</button>
+    </form>
+    <div id="status" class="muted">{% if metadata.get('file_name') %}Loaded: {{ metadata.get('file_name') }}{% else %}No report indexed yet. Upload a PDF to begin.{% endif %}</div>
+    <div id="metadata" class="metadata">{% if metadata.get('page_count') %}{{ metadata.get('page_count') }} PDF pages · {{ chunk_count }} chunks · {{ metadata.get('extraction_library', 'PyMuPDF') }}{% endif %}</div>
+  </section>
+
+  <section class="panel">
+    <h2>2. Ask a question</h2>
+    <form id="askForm">
+      <label for="question">Question about the report</label>
+      <input id="question" type="text" placeholder="Example: What was revenue in FY2025?" required />
+      <button id="askButton" type="submit">Ask the report</button>
+    </form>
+    <div id="result"></div>
+  </section>
+  <footer>Audit behaviour: answers are shown only when each citation's source ID, PDF page, and excerpt pass exact local validation. PDF page numbers are 1-based and may differ from printed report page numbers.</footer>
+</main>
+<script>
+const uploadForm = document.getElementById('uploadForm');
+const uploadButton = document.getElementById('uploadButton');
+const askForm = document.getElementById('askForm');
+const askButton = document.getElementById('askButton');
+const statusBox = document.getElementById('status');
+const metadataBox = document.getElementById('metadata');
+const resultBox = document.getElementById('result');
+
+uploadForm.addEventListener('submit', async (event) => {
+  event.preventDefault();
+  uploadButton.disabled = true;
+  statusBox.textContent = 'Extracting PDF locally with PyMuPDF...';
+  resultBox.textContent = '';
+  try {
+    const response = await fetch('/upload', { method: 'POST', body: new FormData(uploadForm) });
+    const data = await response.json();
+    if (!response.ok) throw new Error(data.error || 'Upload failed.');
+    statusBox.textContent = data.message;
+    metadataBox.textContent = `${data.metadata.page_count} PDF pages · ${data.chunk_count} chunks · ${data.metadata.extraction_library}`;
+  } catch (error) {
+    statusBox.textContent = error.message;
+    statusBox.classList.add('warning');
+  } finally {
+    uploadButton.disabled = false;
+  }
+});
+
+askForm.addEventListener('submit', async (event) => {
+  event.preventDefault();
+  askButton.disabled = true;
+  resultBox.textContent = 'Searching extracted report content and validating citations...';
+  try {
+    const response = await fetch('/ask', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ question: document.getElementById('question').value })
+    });
+    const data = await response.json();
+    if (!response.ok) throw new Error(data.error || 'Question failed.');
+    resultBox.replaceChildren();
+    const answer = document.createElement('div');
+    answer.className = 'answer';
+    answer.textContent = data.answer;
+    resultBox.appendChild(answer);
+    if (data.audit_note) {
+      const note = document.createElement('p');
+      note.className = 'muted'; note.textContent = data.audit_note;
+      resultBox.appendChild(note);
+    }
+    for (const citation of (data.citations || [])) {
+      const box = document.createElement('div');
+      box.className = 'citation';
+      const label = document.createElement('small');
+      label.textContent = `PDF page ${citation.page} · ${citation.section || 'Section not identified'} · ${citation.source_id}`;
+      const excerpt = document.createElement('div');
+      excerpt.textContent = `“${citation.excerpt}”`;
+      box.append(label, excerpt);
+      resultBox.appendChild(box);
+    }
+  } catch (error) {
+    resultBox.textContent = error.message;
+  } finally {
+    askButton.disabled = false;
+  }
+});
+</script>
+</body>
+</html>
